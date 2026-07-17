@@ -1,0 +1,465 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#171a21">
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="icon" href="/icon.svg" type="image/svg+xml">
+  <title>実績コレクション</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --bg:#171a21; --panel:#1f252d; --panel2:#252d37; --line:#3b4654;
+      --text:#f2f4f7; --muted:#aeb8c4; --accent:#66c0f4; --accent2:#1a9fff;
+      --danger:#ef6b73; --success:#8bc53f; --shadow:0 12px 30px rgba(0,0,0,.28);
+    }
+    *{box-sizing:border-box}
+    html{min-height:100%;background:var(--bg)}
+    body{
+      min-height:100vh;margin:0;color:var(--text);
+      font-family:system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;
+      background:radial-gradient(circle at 85% 0%,rgba(102,192,244,.13),transparent 35%),
+                 linear-gradient(180deg,#1b2838 0%,var(--bg) 42%);
+      -webkit-tap-highlight-color:transparent;
+    }
+    button,input,textarea,select{font:inherit}
+    button{touch-action:manipulation}
+    .app{width:min(100%,920px);margin:0 auto;padding:18px 14px calc(28px + env(safe-area-inset-bottom))}
+    .header{display:flex;justify-content:space-between;gap:14px;align-items:flex-start;padding:12px 4px 14px}
+    .header h1{margin:0;font-size:clamp(1.45rem,6vw,2.1rem);letter-spacing:.02em}
+    .header p{margin:8px 0 0;color:var(--muted);font-size:.93rem;line-height:1.55}
+    .data-actions{display:flex;gap:7px;flex:0 0 auto}
+    .icon-btn{
+      width:42px;height:42px;display:grid;place-items:center;border:1px solid var(--line);
+      border-radius:9px;background:var(--panel);color:var(--accent);cursor:pointer
+    }
+    .icon-btn:hover,.icon-btn:focus-visible{border-color:var(--accent);outline:none;background:#273542}
+    .icon-btn svg{width:21px;height:21px;fill:currentColor}
+    #import-file{display:none}
+    .tabs{
+      position:sticky;top:0;z-index:10;display:grid;grid-template-columns:repeat(3,1fr);
+      gap:8px;padding:10px 0;background:linear-gradient(180deg,rgba(23,26,33,.98),rgba(23,26,33,.88));
+      backdrop-filter:blur(10px)
+    }
+    .tab{border:1px solid var(--line);border-radius:10px;padding:12px 8px;background:var(--panel);color:var(--muted);cursor:pointer;font-weight:700}
+    .tab.active{color:#fff;border-color:var(--accent);background:linear-gradient(180deg,#256f99,#195a80)}
+    .screen{display:none}.screen.active{display:block}
+    .toolbar{display:flex;align-items:center;justify-content:space-between;gap:12px;margin:14px 0}
+    .count{color:var(--muted);font-size:.9rem}
+    .filters{display:grid;grid-template-columns:1.4fr 1fr;gap:10px;margin:0 0 14px;padding:12px;border:1px solid var(--line);border-radius:12px;background:rgba(31,37,45,.92)}
+    .filters input,.filters select,.field input[type="text"],.field input[type="datetime-local"],.field textarea,.field select,.edit-picker select{
+      width:100%;border:1px solid #4a5664;border-radius:8px;padding:11px 12px;background:#111820;color:var(--text);outline:none
+    }
+    .filters input:focus,.filters select:focus,.field input:focus,.field textarea:focus,.field select:focus,.edit-picker select:focus{
+      border-color:var(--accent);box-shadow:0 0 0 3px rgba(102,192,244,.15)
+    }
+    .empty,.edit-empty{padding:42px 22px;border:1px dashed var(--line);border-radius:14px;color:var(--muted);text-align:center;line-height:1.7;background:rgba(31,37,45,.66)}
+    .achievement-list{display:grid;gap:12px}
+    .achievement{
+      display:grid;grid-template-columns:76px 1fr auto;gap:14px;align-items:center;padding:14px;
+      border:1px solid #3c4a59;border-radius:10px;background:linear-gradient(90deg,rgba(102,192,244,.08),transparent 35%),linear-gradient(180deg,#262e38,#1e242c);
+      box-shadow:var(--shadow)
+    }
+    .achievement.locked{filter:saturate(.35);opacity:.78}
+    .achievement-icon{width:76px;height:76px;border-radius:7px;object-fit:cover;background:#10151b;border:1px solid #4b5968}
+    .achievement-icon.placeholder{display:grid;place-items:center;color:var(--accent);font-size:1.85rem;font-weight:900}
+    .achievement.locked .achievement-icon{filter:grayscale(1) brightness(.65)}
+    .achievement h2{margin:0;font-size:1.05rem;line-height:1.35;overflow-wrap:anywhere}
+    .description{margin:6px 0 0;color:#c8d2dc;line-height:1.5;font-size:.92rem;white-space:pre-wrap;overflow-wrap:anywhere}
+    .meta{display:flex;gap:8px;flex-wrap:wrap;margin-top:9px}
+    .badge{padding:3px 7px;border-radius:999px;background:#151c24;border:1px solid #40505f;color:var(--muted);font-size:.75rem}
+    .unlocked{margin-top:8px;color:var(--accent);font-size:.82rem;font-weight:700}
+    .unlock-btn{border:1px solid var(--success);border-radius:8px;padding:9px 11px;background:rgba(139,197,63,.12);color:#dff6bd;font-weight:800;cursor:pointer}
+    .form-card{margin-top:14px;padding:18px;border:1px solid var(--line);border-radius:14px;background:rgba(31,37,45,.94);box-shadow:var(--shadow)}
+    .field{margin-bottom:18px}.field label,.edit-picker label{display:block;margin-bottom:8px;font-weight:700}
+    .field textarea{min-height:110px;resize:vertical;line-height:1.55}
+    .optional{color:var(--muted);font-weight:400;font-size:.85rem}
+    .help{margin:7px 0 0;color:var(--muted);font-size:.82rem;line-height:1.45}
+    .switch-row{display:flex;align-items:center;gap:10px;padding:11px 12px;border:1px solid #4a5664;border-radius:8px;background:#111820}
+    .switch-row input{width:20px;height:20px;accent-color:var(--accent2)}
+    .upload-box{display:grid;grid-template-columns:88px 1fr;gap:14px;align-items:center;padding:12px;border:1px dashed #536272;border-radius:10px;background:#171e26}
+    .preview{width:88px;height:88px;border-radius:8px;object-fit:cover;background:#0e141a;border:1px solid #4b5968}
+    .preview-placeholder{display:grid;place-items:center;color:var(--muted);font-size:.75rem;text-align:center;padding:8px}
+    input[type="file"]{width:100%;color:var(--muted)}
+    input[type="file"]::file-selector-button{margin-right:10px;border:0;border-radius:7px;padding:9px 12px;background:#33495b;color:#fff;cursor:pointer}
+    .submit,.secondary{width:100%;border-radius:9px;padding:13px 18px;color:#fff;font-weight:800;cursor:pointer}
+    .submit{border:0;background:linear-gradient(180deg,var(--accent2),#1478b2);box-shadow:0 7px 18px rgba(26,159,255,.2)}
+    .secondary{margin-top:10px;border:1px solid var(--line);background:#202934}
+    .danger{border-color:var(--danger);color:#ffc3c7}
+    .error{min-height:1.3em;margin:0 0 12px;color:#ff9ba1;font-size:.88rem}
+    .edit-picker{margin-bottom:18px}
+    .toast{position:fixed;left:50%;bottom:calc(18px + env(safe-area-inset-bottom));z-index:50;transform:translate(-50%,18px);width:min(calc(100% - 28px),430px);padding:12px 16px;border-radius:9px;background:#0f151b;border:1px solid var(--success);color:#fff;text-align:center;opacity:0;pointer-events:none;transition:.2s ease;box-shadow:var(--shadow)}
+    .toast.show{opacity:1;transform:translate(-50%,0)}
+    [hidden]{display:none!important}
+    .auth-shell{min-height:100vh;display:grid;place-items:center;padding:20px}
+    .auth-card{width:min(100%,430px);padding:30px;border:1px solid var(--line);border-radius:16px;background:rgba(31,37,45,.96);box-shadow:var(--shadow);text-align:center}
+    .auth-card h1{margin:0 0 10px}.auth-card p{color:var(--muted);line-height:1.6}
+    .auth-error,.sync-error{color:#ff9ba1;white-space:pre-wrap}
+    .account-bar{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:9px 12px;border:1px solid var(--line);border-radius:10px;background:var(--panel);font-size:.83rem}
+    .account-email{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--muted)}
+    .account-actions{display:flex;gap:7px;flex:none}.small-btn{border:1px solid var(--line);border-radius:7px;padding:7px 9px;background:#202934;color:var(--text);cursor:pointer}
+    .sync-bar{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:4px;color:var(--muted);font-size:.8rem}.sync-status[data-state="error"]{color:#ff9ba1}.sync-status[data-state="saving"]{color:var(--accent)}
+    .migration-actions{display:flex;gap:8px;margin-top:16px}.migration-actions button{flex:1}
+    .loading-overlay{position:fixed;inset:0;z-index:100;display:grid;place-items:center;background:rgba(10,14,18,.82);font-weight:700}
+    @media(max-width:620px){
+      .header{align-items:center}.header p{display:none}
+      .achievement{grid-template-columns:64px 1fr;gap:11px;padding:12px}
+      .achievement-icon{width:64px;height:64px}
+      .unlock-btn{grid-column:2;justify-self:end}
+      .filters{grid-template-columns:1fr}
+    }
+    @media(max-width:420px){
+      .app{padding-left:10px;padding-right:10px}.tab{font-size:.84rem;padding:11px 4px}
+      .achievement{grid-template-columns:58px 1fr}.achievement-icon{width:58px;height:58px}
+      .upload-box{grid-template-columns:72px 1fr}.preview{width:72px;height:72px}
+    }
+  </style>
+</head>
+<body>
+<div id="auth-loading" class="loading-overlay">認証状態を確認しています…</div>
+<section id="login-screen" class="auth-shell" hidden>
+  <div class="auth-card"><h1>実績コレクション</h1><p>Googleアカウントでログインすると、PCとスマートフォンで実績を同期できます。</p><p id="auth-error" class="auth-error" role="alert"></p><button id="google-login" class="submit" type="button">Googleでログイン</button></div>
+</section>
+<main id="app" class="app" hidden>
+  <div class="account-bar"><span id="account-email" class="account-email"></span><div class="account-actions"><button id="reload-cloud" class="small-btn" type="button">クラウドから再読込</button><button id="logout" class="small-btn" type="button">ログアウト</button></div></div>
+  <div class="sync-bar"><span id="sync-status" class="sync-status">未同期</span><button id="retry-sync" class="small-btn" type="button" hidden>再試行</button></div>
+  <header class="header">
+    <div>
+      <h1>実績コレクション</h1>
+      <p>実績はクラウドへ安全に同期されます。</p>
+    </div>
+    <div class="data-actions" aria-label="データ操作">
+      <button id="import-button" class="icon-btn" type="button" title="JSONをインポート" aria-label="JSONをインポート">
+        <svg viewBox="0 0 24 24"><path d="M11 3h2v10l3-3 1.4 1.4L12 16.8 6.6 11.4 8 10l3 3V3ZM5 19h14v-4h2v6H3v-6h2v4Z"/></svg>
+      </button>
+      <button id="export-button" class="icon-btn" type="button" title="JSONをエクスポート" aria-label="JSONをエクスポート">
+        <svg viewBox="0 0 24 24"><path d="M11 21h2V11l3 3 1.4-1.4L12 7.2 6.6 12.6 8 14l3-3v10ZM5 5h14v4h2V3H3v6h2V5Z"/></svg>
+      </button>
+      <input id="import-file" type="file" accept=".json,application/json">
+    </div>
+  </header>
+
+  <nav class="tabs" aria-label="画面切り替え">
+    <button class="tab active" type="button" data-screen="list">実績一覧</button>
+    <button class="tab" type="button" data-screen="create">実績を作成</button>
+    <button class="tab" type="button" data-screen="edit">実績を編集</button>
+  </nav>
+
+  <section id="list-screen" class="screen active">
+    <div class="toolbar"><strong>実績一覧</strong><span id="achievement-count" class="count">0件</span></div>
+    <div class="filters">
+      <input id="search-input" type="search" placeholder="名前・カテゴリ・説明を検索">
+      <select id="sort-select" aria-label="並び替え">
+        <option value="name-asc">名前：昇順</option>
+        <option value="name-desc">名前：降順</option>
+        <option value="date-desc">解除日時：新しい順</option>
+        <option value="date-asc">解除日時：古い順</option>
+        <option value="category-asc">カテゴリ：昇順</option>
+        <option value="category-desc">カテゴリ：降順</option>
+        <option value="status-unlocked">解除状況：解除済み優先</option>
+        <option value="status-locked">解除状況：未解除優先</option>
+      </select>
+    </div>
+    <div id="achievement-list" class="achievement-list"></div>
+    <div id="empty-state" class="empty">まだ実績がありません。<br>「実績を作成」から追加してください。</div>
+  </section>
+
+  <section id="create-screen" class="screen">
+    <form id="achievement-form" class="form-card" novalidate>
+      <h2 style="margin:0 0 20px;font-size:1.2rem">新しい実績</h2>
+      <div class="field"><label for="name">実績名</label><input id="name" type="text" maxlength="80" required></div>
+      <div class="field"><label for="description">説明 <span class="optional">（空欄可）</span></label><textarea id="description" maxlength="500"></textarea></div>
+      <div class="field"><label for="category">カテゴリ <span class="optional">（空欄可）</span></label><input id="category" type="text" maxlength="60"></div>
+      <div class="field">
+        <label>解除状況</label>
+        <label class="switch-row" for="is-unlocked"><input id="is-unlocked" type="checkbox" checked>登録時点で解除済みにする</label>
+      </div>
+      <div class="field" id="unlocked-date-field">
+        <label for="unlockedAt">解除日時 <span class="optional">（空欄可）</span></label>
+        <input id="unlockedAt" type="datetime-local" step="60">
+        <p class="help">解除済みで空欄の場合、登録時点の年月日・時・分が入ります。</p>
+      </div>
+      <div class="field">
+        <label for="icon">実績アイコン <span class="optional">（空欄可）</span></label>
+        <div class="upload-box">
+          <div id="preview-placeholder" class="preview preview-placeholder">画像なし</div>
+          <img id="preview-image" class="preview" alt="プレビュー" hidden>
+          <div><input id="icon" type="file" accept="image/*"><p class="help">大きな画像は自動縮小されます。</p></div>
+        </div>
+      </div>
+      <p id="form-error" class="error" role="alert"></p>
+      <button class="submit" type="submit">実績を登録する</button>
+    </form>
+  </section>
+
+  <section id="edit-screen" class="screen">
+    <div class="form-card">
+      <h2 style="margin:0 0 20px;font-size:1.2rem">実績を編集</h2>
+      <div id="edit-empty" class="edit-empty">編集できる実績がありません。</div>
+      <div id="edit-content" hidden>
+        <div class="edit-picker"><label for="edit-select">編集する実績</label><select id="edit-select"></select></div>
+        <form id="edit-form" novalidate>
+          <div class="field"><label for="edit-name">実績名</label><input id="edit-name" type="text" maxlength="80" required></div>
+          <div class="field"><label for="edit-description">説明 <span class="optional">（空欄可）</span></label><textarea id="edit-description" maxlength="500"></textarea></div>
+          <div class="field"><label for="edit-category">カテゴリ <span class="optional">（空欄可）</span></label><input id="edit-category" type="text" maxlength="60"></div>
+          <div class="field"><label>解除状況</label><label class="switch-row" for="edit-is-unlocked"><input id="edit-is-unlocked" type="checkbox">解除済み</label></div>
+          <div class="field" id="edit-unlocked-date-field"><label for="edit-unlockedAt">解除日時</label><input id="edit-unlockedAt" type="datetime-local" step="60"><p class="help">未解除から解除済みに変更し、日時が空欄なら現在日時が入ります。</p></div>
+          <div class="field">
+            <label for="edit-icon">実績アイコン <span class="optional">（変更しない場合は未選択）</span></label>
+            <div class="upload-box">
+              <div id="edit-preview-placeholder" class="preview preview-placeholder">画像なし</div>
+              <img id="edit-preview-image" class="preview" alt="編集中アイコン" hidden>
+              <div><input id="edit-icon" type="file" accept="image/*"><p class="help">新しい画像を選ぶと差し替えます。</p></div>
+            </div>
+            <button id="remove-edit-icon" class="secondary" type="button">現在のアイコンを削除</button>
+          </div>
+          <p id="edit-error" class="error" role="alert"></p>
+          <button class="submit" type="submit">変更を保存する</button>
+          <button id="delete-from-edit" class="secondary danger" type="button">この実績を削除</button>
+        </form>
+      </div>
+    </div>
+  </section>
+</main>
+<section id="migration-dialog" class="auth-shell" hidden><div class="auth-card"><h2>端末の実績が見つかりました</h2><p>クラウドにはまだデータがありません。この端末の実績を移行しますか？端末のデータはバックアップとして残ります。</p><div class="migration-actions"><button id="migrate-local" class="submit" type="button">端末データを移行</button><button id="start-empty" class="secondary" type="button">空で開始</button></div></div></section>
+<div id="toast" class="toast" role="status" aria-live="polite"></div>
+<script type="module" src="/src/main.js"></script>
+<!--
+<script>
+(() => {
+  "use strict";
+  const STORAGE_KEY = "local-achievements-v1";
+  const MAX_ICON_SIZE = 256;
+  const $ = id => document.getElementById(id);
+
+  const tabs = document.querySelectorAll(".tab");
+  const screens = {list:$("list-screen"), create:$("create-screen"), edit:$("edit-screen")};
+  const listElement=$("achievement-list"), emptyState=$("empty-state"), countElement=$("achievement-count");
+  const searchInput=$("search-input"), sortSelect=$("sort-select"), toast=$("toast");
+
+  const form=$("achievement-form"), nameInput=$("name"), descriptionInput=$("description"), categoryInput=$("category");
+  const isUnlockedInput=$("is-unlocked"), unlockedAtInput=$("unlockedAt"), unlockedDateField=$("unlocked-date-field");
+  const iconInput=$("icon"), previewImage=$("preview-image"), previewPlaceholder=$("preview-placeholder"), formError=$("form-error");
+
+  const editEmpty=$("edit-empty"), editContent=$("edit-content"), editSelect=$("edit-select"), editForm=$("edit-form");
+  const editNameInput=$("edit-name"), editDescriptionInput=$("edit-description"), editCategoryInput=$("edit-category");
+  const editIsUnlockedInput=$("edit-is-unlocked"), editUnlockedAtInput=$("edit-unlockedAt"), editUnlockedDateField=$("edit-unlocked-date-field");
+  const editIconInput=$("edit-icon"), editPreviewImage=$("edit-preview-image"), editPreviewPlaceholder=$("edit-preview-placeholder");
+  const editError=$("edit-error");
+
+  let iconDataUrl="", editIconDataUrl="";
+  let achievements = loadAchievements();
+
+  function normalizeAchievement(item) {
+    const unlocked = typeof item.unlocked === "boolean" ? item.unlocked : Boolean(item.unlockedAt);
+    return {
+      id: String(item.id || (crypto.randomUUID ? crypto.randomUUID() : Date.now()+"-"+Math.random())),
+      name: String(item.name || ""),
+      description: String(item.description || ""),
+      category: String(item.category || ""),
+      unlocked,
+      unlockedAt: unlocked ? String(item.unlockedAt || item.createdAt || new Date().toISOString()) : null,
+      iconDataUrl: String(item.iconDataUrl || ""),
+      createdAt: String(item.createdAt || new Date().toISOString()),
+      updatedAt: item.updatedAt ? String(item.updatedAt) : null
+    };
+  }
+
+  function loadAchievements() {
+    try {
+      const parsed=JSON.parse(localStorage.getItem(STORAGE_KEY) || "[]");
+      return Array.isArray(parsed) ? parsed.map(normalizeAchievement).filter(x=>x.name.trim()) : [];
+    } catch(e) { console.error(e); return []; }
+  }
+
+  function saveAchievements() { localStorage.setItem(STORAGE_KEY, JSON.stringify(achievements)); }
+
+  function switchScreen(name) {
+    tabs.forEach(t=>t.classList.toggle("active",t.dataset.screen===name));
+    Object.entries(screens).forEach(([key,el])=>el.classList.toggle("active",key===name));
+    if(name==="edit") renderEditPicker();
+    window.scrollTo({top:0,behavior:"smooth"});
+  }
+
+  function escapeHtml(value) {
+    return String(value).replaceAll("&","&amp;").replaceAll("<","&lt;").replaceAll(">","&gt;").replaceAll('"',"&quot;").replaceAll("'","&#039;");
+  }
+
+  function formatDateTime(value) {
+    if(!value) return "未解除";
+    const d=new Date(value); if(Number.isNaN(d.getTime())) return "日時不明";
+    return new Intl.DateTimeFormat("ja-JP",{year:"numeric",month:"2-digit",day:"2-digit",hour:"2-digit",minute:"2-digit",hour12:false}).format(d);
+  }
+
+  function toLocalValue(value) {
+    if(!value) return "";
+    const d=new Date(value); if(Number.isNaN(d.getTime())) return "";
+    const p=n=>String(n).padStart(2,"0");
+    return `${d.getFullYear()}-${p(d.getMonth()+1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}`;
+  }
+
+  function getVisibleAchievements() {
+    const q=searchInput.value.trim().toLocaleLowerCase("ja");
+    let result=achievements.filter(a=>!q || [a.name,a.category,a.description].some(v=>v.toLocaleLowerCase("ja").includes(q)));
+    const collator=new Intl.Collator("ja",{numeric:true,sensitivity:"base"});
+    const mode=sortSelect.value;
+    result=[...result].sort((a,b)=>{
+      if(mode==="name-asc") return collator.compare(a.name,b.name);
+      if(mode==="name-desc") return collator.compare(b.name,a.name);
+      if(mode==="category-asc") return collator.compare(a.category,b.category)||collator.compare(a.name,b.name);
+      if(mode==="category-desc") return collator.compare(b.category,a.category)||collator.compare(a.name,b.name);
+      if(mode==="status-unlocked") return Number(b.unlocked)-Number(a.unlocked)||collator.compare(a.name,b.name);
+      if(mode==="status-locked") return Number(a.unlocked)-Number(b.unlocked)||collator.compare(a.name,b.name);
+      const av=a.unlockedAt ? new Date(a.unlockedAt).getTime() : (mode==="date-desc" ? -Infinity : Infinity);
+      const bv=b.unlockedAt ? new Date(b.unlockedAt).getTime() : (mode==="date-desc" ? -Infinity : Infinity);
+      return mode==="date-asc" ? av-bv : bv-av;
+    });
+    return result;
+  }
+
+  function renderAchievements() {
+    const visible=getVisibleAchievements();
+    countElement.textContent=`${visible.length} / ${achievements.length}件`;
+    emptyState.hidden=visible.length>0;
+    emptyState.innerHTML=achievements.length ? "条件に一致する実績がありません。" : "まだ実績がありません。<br>「実績を作成」から追加してください。";
+    listElement.innerHTML=visible.map(a=>{
+      const icon=a.iconDataUrl ? `<img class="achievement-icon" src="${a.iconDataUrl}" alt="">` : `<div class="achievement-icon placeholder" aria-hidden="true">${a.unlocked?"★":"?"}</div>`;
+      const desc=a.description ? `<p class="description">${escapeHtml(a.description)}</p>` : "";
+      const category=a.category ? `<span class="badge">${escapeHtml(a.category)}</span>` : "";
+      const status=`<span class="badge">${a.unlocked?"解除済み":"未解除"}</span>`;
+      const button=a.unlocked ? "" : `<button class="unlock-btn" type="button" data-unlock-id="${escapeHtml(a.id)}">解除する</button>`;
+      return `<article class="achievement ${a.unlocked?"":"locked"}">${icon}<div><h2>${escapeHtml(a.name)}</h2>${desc}<div class="meta">${category}${status}</div><div class="unlocked">${a.unlocked?"解除日時："+escapeHtml(formatDateTime(a.unlockedAt)):"未解除"}</div></div>${button}</article>`;
+    }).join("");
+  }
+
+  function renderEditPicker(preferredId="") {
+    editEmpty.hidden=achievements.length>0; editContent.hidden=achievements.length===0;
+    if(!achievements.length){editSelect.innerHTML="";return;}
+    const current=preferredId||editSelect.value||achievements[0].id;
+    editSelect.innerHTML=achievements.map(a=>`<option value="${escapeHtml(a.id)}">${escapeHtml(a.name)}（${a.unlocked?"解除済み":"未解除"}）</option>`).join("");
+    editSelect.value=achievements.some(a=>a.id===current)?current:achievements[0].id;
+    loadEditForm(editSelect.value);
+  }
+
+  function loadEditForm(id) {
+    const a=achievements.find(x=>x.id===id); if(!a)return;
+    editNameInput.value=a.name; editDescriptionInput.value=a.description; editCategoryInput.value=a.category;
+    editIsUnlockedInput.checked=a.unlocked; editUnlockedAtInput.value=toLocalValue(a.unlockedAt);
+    editIconInput.value=""; editIconDataUrl=a.iconDataUrl; updateEditState(); updateEditPreview(); editError.textContent="";
+  }
+
+  function updateCreateState(){unlockedDateField.hidden=!isUnlockedInput.checked;}
+  function updateEditState(){editUnlockedDateField.hidden=!editIsUnlockedInput.checked;}
+  function updateEditPreview(){
+    editPreviewImage.hidden=!editIconDataUrl; editPreviewPlaceholder.hidden=Boolean(editIconDataUrl);
+    editPreviewImage.src=editIconDataUrl||"";
+  }
+  function resetCreatePreview(){iconDataUrl="";iconInput.value="";previewImage.src="";previewImage.hidden=true;previewPlaceholder.hidden=false;}
+  function showToast(message){toast.textContent=message;toast.classList.add("show");clearTimeout(showToast.timer);showToast.timer=setTimeout(()=>toast.classList.remove("show"),2200);}
+
+  function resizeImage(file) {
+    return new Promise((resolve,reject)=>{
+      const reader=new FileReader();
+      reader.onerror=()=>reject(new Error("画像を読み込めませんでした。"));
+      reader.onload=()=>{const image=new Image();image.onerror=()=>reject(new Error("画像形式を読み込めませんでした。"));image.onload=()=>{
+        const scale=Math.min(1,MAX_ICON_SIZE/Math.max(image.width,image.height));
+        const canvas=document.createElement("canvas");canvas.width=Math.max(1,Math.round(image.width*scale));canvas.height=Math.max(1,Math.round(image.height*scale));
+        canvas.getContext("2d").drawImage(image,0,0,canvas.width,canvas.height);resolve(canvas.toDataURL("image/webp",.86));
+      };image.src=reader.result;};reader.readAsDataURL(file);
+    });
+  }
+
+  tabs.forEach(t=>t.addEventListener("click",()=>switchScreen(t.dataset.screen)));
+  searchInput.addEventListener("input",renderAchievements);
+  sortSelect.addEventListener("change",renderAchievements);
+  isUnlockedInput.addEventListener("change",updateCreateState);
+  editIsUnlockedInput.addEventListener("change",updateEditState);
+  editSelect.addEventListener("change",()=>loadEditForm(editSelect.value));
+
+  iconInput.addEventListener("change",async()=>{
+    const file=iconInput.files?.[0]; if(!file){resetCreatePreview();return;}
+    if(!file.type.startsWith("image/")){formError.textContent="画像ファイルを選択してください。";resetCreatePreview();return;}
+    try{iconDataUrl=await resizeImage(file);previewImage.src=iconDataUrl;previewImage.hidden=false;previewPlaceholder.hidden=true;}catch(e){formError.textContent=e.message;resetCreatePreview();}
+  });
+
+  editIconInput.addEventListener("change",async()=>{
+    const file=editIconInput.files?.[0]; if(!file)return;
+    if(!file.type.startsWith("image/")){editError.textContent="画像ファイルを選択してください。";editIconInput.value="";return;}
+    try{editIconDataUrl=await resizeImage(file);updateEditPreview();}catch(e){editError.textContent=e.message;editIconInput.value="";}
+  });
+  $("remove-edit-icon").addEventListener("click",()=>{editIconDataUrl="";editIconInput.value="";updateEditPreview();});
+
+  form.addEventListener("submit",event=>{
+    event.preventDefault();formError.textContent="";
+    const name=nameInput.value.trim();if(!name){formError.textContent="実績名を入力してください。";nameInput.focus();return;}
+    const unlocked=isUnlockedInput.checked;
+    let unlockedAt=null;
+    if(unlocked){
+      if(unlockedAtInput.value){const d=new Date(unlockedAtInput.value);if(Number.isNaN(d.getTime())){formError.textContent="解除日時を正しく入力してください。";return;}unlockedAt=d.toISOString();}
+      else unlockedAt=new Date().toISOString();
+    }
+    const item={id:crypto.randomUUID?crypto.randomUUID():Date.now()+"-"+Math.random(),name,description:descriptionInput.value.trim(),category:categoryInput.value.trim(),unlocked,unlockedAt,iconDataUrl,createdAt:new Date().toISOString(),updatedAt:null};
+    achievements.push(item);
+    try{saveAchievements();}catch(e){achievements.pop();formError.textContent="保存容量が不足している可能性があります。";return;}
+    form.reset();isUnlockedInput.checked=true;updateCreateState();resetCreatePreview();renderAchievements();renderEditPicker(item.id);switchScreen("list");showToast("実績を登録しました。");
+  });
+
+  editForm.addEventListener("submit",event=>{
+    event.preventDefault();editError.textContent="";
+    const index=achievements.findIndex(a=>a.id===editSelect.value);if(index<0)return;
+    const name=editNameInput.value.trim();if(!name){editError.textContent="実績名を入力してください。";return;}
+    const unlocked=editIsUnlockedInput.checked;
+    let unlockedAt=null;
+    if(unlocked){
+      if(editUnlockedAtInput.value){const d=new Date(editUnlockedAtInput.value);if(Number.isNaN(d.getTime())){editError.textContent="解除日時を正しく入力してください。";return;}unlockedAt=d.toISOString();}
+      else unlockedAt=new Date().toISOString();
+    }
+    const old={...achievements[index]};
+    achievements[index]={...old,name,description:editDescriptionInput.value.trim(),category:editCategoryInput.value.trim(),unlocked,unlockedAt,iconDataUrl:editIconDataUrl,updatedAt:new Date().toISOString()};
+    try{saveAchievements();}catch(e){achievements[index]=old;editError.textContent="保存容量が不足している可能性があります。";return;}
+    renderAchievements();renderEditPicker(achievements[index].id);switchScreen("list");showToast("実績を更新しました。");
+  });
+
+  $("delete-from-edit").addEventListener("click",()=>{
+    const target=achievements.find(a=>a.id===editSelect.value);if(!target)return;
+    if(!confirm(`「${target.name}」を削除しますか？`))return;
+    achievements=achievements.filter(a=>a.id!==target.id);saveAchievements();renderAchievements();renderEditPicker();showToast("実績を削除しました。");
+  });
+
+  listElement.addEventListener("click",event=>{
+    const button=event.target.closest("[data-unlock-id]");if(!button)return;
+    const index=achievements.findIndex(a=>a.id===button.dataset.unlockId);if(index<0)return;
+    achievements[index]={...achievements[index],unlocked:true,unlockedAt:new Date().toISOString(),updatedAt:new Date().toISOString()};
+    saveAchievements();renderAchievements();renderEditPicker(achievements[index].id);showToast("実績を解除しました。");
+  });
+
+  $("export-button").addEventListener("click",()=>{
+    const payload={format:"local-achievements",version:2,exportedAt:new Date().toISOString(),achievements};
+    const blob=new Blob([JSON.stringify(payload,null,2)],{type:"application/json"});
+    const url=URL.createObjectURL(blob);const a=document.createElement("a");
+    a.href=url;a.download=`achievements-${new Date().toISOString().slice(0,10)}.json`;document.body.appendChild(a);a.click();a.remove();URL.revokeObjectURL(url);
+    showToast("JSONをエクスポートしました。");
+  });
+
+  $("import-button").addEventListener("click",()=>$("import-file").click());
+  $("import-file").addEventListener("change",async()=>{
+    const file=$("import-file").files?.[0];$("import-file").value="";if(!file)return;
+    try{
+      const parsed=JSON.parse(await file.text());
+      const source=Array.isArray(parsed)?parsed:parsed.achievements;
+      if(!Array.isArray(source))throw new Error("実績データが見つかりません。");
+      const imported=source.map(normalizeAchievement).filter(a=>a.name.trim());
+      if(!confirm(`${imported.length}件を読み込み、現在の実績を置き換えますか？`))return;
+      const previous=achievements;achievements=imported;
+      try{saveAchievements();}catch(e){achievements=previous;throw new Error("保存容量が不足している可能性があります。");}
+      renderAchievements();renderEditPicker();showToast("JSONをインポートしました。");
+    }catch(e){alert(`インポートできませんでした。\n${e.message||"JSON形式を確認してください。"}`);}
+  });
+
+  updateCreateState();renderAchievements();renderEditPicker();
+})();
+</script>
+-->
+</body>
+</html>

@@ -1,0 +1,13 @@
+{
+  "name": "実績コレクション",
+  "short_name": "実績管理",
+  "description": "自分だけの実績を記録し、端末間で同期します。",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#171a21",
+  "theme_color": "#171a21",
+  "lang": "ja",
+  "icons": [
+    { "src": "/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any maskable" }
+  ]
+}

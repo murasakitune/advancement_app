@@ -234,7 +234,44 @@ $("export-button").addEventListener("click", () => { const payload = { format: "
 $("import-button").addEventListener("click", () => $("import-file").click());
 $("import-file").addEventListener("change", async () => { const file = $("import-file").files?.[0]; $("import-file").value = ""; if (!file) return; try { const parsed = JSON.parse(await file.text()), imported = parseData(Array.isArray(parsed) ? parsed : parsed.achievements); if (!confirm(`${imported.length}件を読み込み、現在の実績を置き換えますか？`)) return; const previous = achievements; achievements = imported; try { cacheLocal(); } catch (error) { achievements = previous; throw error; } mutationDone("JSONをインポートしました。"); } catch (error) { alert(`インポートできませんでした。\n${error.message || "JSON形式を確認してください。"}`); } });
 
-$("google-login").addEventListener("click", async () => { $("google-login").disabled = true; $("auth-error").textContent = ""; if (!supabase) { $("auth-error").textContent = ".env にSupabaseのURLとPublishable Keyを設定してください。"; $("google-login").disabled = false; return; } const { error } = await supabase.auth.signInWithOAuth({ provider: "google", options: { redirectTo: `${window.location.origin}/` } }); if (error) { $("auth-error").textContent = `ログインを開始できませんでした：${error.message}`; $("google-login").disabled = false; } });
+function authErrorMessage(error, action) {
+  const message = (error?.message || "").toLowerCase();
+  if (message.includes("invalid login credentials")) return "メールアドレスまたはパスワードが正しくありません。";
+  if (message.includes("email not confirmed")) return "メールアドレスの確認が完了していません。確認メールをご確認ください。";
+  if (message.includes("user already registered")) return "このメールアドレスはすでに登録されています。";
+  if (message.includes("signup is disabled") || message.includes("signups not allowed")) return "現在、新規登録は受け付けていません。";
+  if (message.includes("password should be at least")) return "パスワードが短すぎます。Supabaseで設定された最低文字数以上にしてください。";
+  if (message.includes("invalid") && message.includes("email")) return "メールアドレスの形式を確認してください。";
+  if (message.includes("rate limit") || error?.status === 429) return "試行回数が多すぎます。しばらく待ってからお試しください。";
+  if (!navigator.onLine || message.includes("failed to fetch")) return "ネットワークに接続できません。通信状態を確認してください。";
+  return `${action}に失敗しました。時間をおいてもう一度お試しください。`;
+}
+
+async function submitAuth(action) {
+  const form = $("auth-form");
+  if (!form.reportValidity()) return;
+  const buttons = [$("email-login"), $("email-signup")];
+  buttons.forEach(button => { button.disabled = true; });
+  $("auth-error").textContent = "";
+  try {
+    if (!supabase) throw new Error("not configured");
+    const credentials = { email: $("auth-email").value.trim(), password: $("auth-password").value };
+    const { data, error } = action === "login"
+      ? await supabase.auth.signInWithPassword(credentials)
+      : await supabase.auth.signUp(credentials);
+    if (error) throw error;
+    if (action === "signup" && !data.session) $("auth-error").textContent = "登録確認メールを送信しました。メール内のリンクを開いてからログインしてください。";
+  } catch (error) {
+    $("auth-error").textContent = error.message === "not configured"
+      ? ".env にSupabaseのURLとPublishable Keyを設定してください。"
+      : authErrorMessage(error, action === "login" ? "ログイン" : "新規登録");
+  } finally {
+    buttons.forEach(button => { button.disabled = false; });
+  }
+}
+
+$("auth-form").addEventListener("submit", event => { event.preventDefault(); submitAuth("login"); });
+$("email-signup").addEventListener("click", () => submitAuth("signup"));
 $("logout").addEventListener("click", async () => { if (dirty && navigator.onLine) await saveCloud({ immediate: true }); const { error } = await supabase.auth.signOut(); if (error) setSync(`ログアウト失敗：${error.message}`, "error"); });
 $("reload-cloud").addEventListener("click", () => loadCloud({ manual: true })); $("retry-sync").addEventListener("click", () => saveCloud({ immediate: true }));
 $("migrate-local").addEventListener("click", async () => { $("migrate-local").disabled = true; const ok = await saveCloud({ immediate: true }); if (ok) { $("migration-dialog").hidden = true; $("app").hidden = false; showToast("端末データをクラウドへ移行しました。"); } else $("migrate-local").disabled = false; });

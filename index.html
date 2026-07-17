@@ -95,6 +95,11 @@
     .auth-shell{min-height:100vh;display:grid;place-items:center;padding:20px}
     .auth-card{width:min(100%,430px);padding:30px;border:1px solid var(--line);border-radius:16px;background:rgba(31,37,45,.96);box-shadow:var(--shadow);text-align:center}
     .auth-card h1{margin:0 0 10px}.auth-card p{color:var(--muted);line-height:1.6}
+    .auth-form{text-align:left;margin-top:22px}.auth-form .field{margin-bottom:14px}
+    .auth-form input{width:100%;border:1px solid #4a5664;border-radius:8px;padding:12px;background:#111820;color:var(--text);outline:none}
+    .auth-form input:focus{border-color:var(--accent);box-shadow:0 0 0 3px rgba(102,192,244,.15)}
+    .auth-actions{display:grid;grid-template-columns:1fr 1fr;gap:10px}.auth-actions .secondary{margin-top:0}
+    .auth-actions button:disabled{cursor:wait;opacity:.58}
     .auth-error,.sync-error{color:#ff9ba1;white-space:pre-wrap}
     .account-bar{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:9px 12px;border:1px solid var(--line);border-radius:10px;background:var(--panel);font-size:.83rem}
     .account-email{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--muted)}
@@ -119,7 +124,16 @@
 <body>
 <div id="auth-loading" class="loading-overlay">認証状態を確認しています…</div>
 <section id="login-screen" class="auth-shell" hidden>
-  <div class="auth-card"><h1>実績コレクション</h1><p>Googleアカウントでログインすると、PCとスマートフォンで実績を同期できます。</p><p id="auth-error" class="auth-error" role="alert"></p><button id="google-login" class="submit" type="button">Googleでログイン</button></div>
+  <div class="auth-card">
+    <h1>実績コレクション</h1>
+    <p>メールアドレスでログインすると、PCとスマートフォンで実績を同期できます。</p>
+    <form id="auth-form" class="auth-form">
+      <div class="field"><label for="auth-email">メールアドレス</label><input id="auth-email" type="email" autocomplete="email" required></div>
+      <div class="field"><label for="auth-password">パスワード</label><input id="auth-password" type="password" autocomplete="current-password" required></div>
+      <p id="auth-error" class="auth-error" role="alert" aria-live="polite"></p>
+      <div class="auth-actions"><button id="email-login" class="submit" type="submit">ログイン</button><button id="email-signup" class="secondary" type="button">新規登録</button></div>
+    </form>
+  </div>
 </section>
 <main id="app" class="app" hidden>
   <div class="account-bar"><span id="account-email" class="account-email"></span><div class="account-actions"><button id="reload-cloud" class="small-btn" type="button">クラウドから再読込</button><button id="logout" class="small-btn" type="button">ログアウト</button></div></div>

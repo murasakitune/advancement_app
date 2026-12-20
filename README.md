@@ -1,6 +1,6 @@
 # 実績コレクション
 
-Supabaseのメールアドレス・パスワード認証を使い、PC・スマートフォン間で実績を同期するVanilla JavaScript製PWAです。データはユーザーごとに1行のJSON配列として保存され、RLSにより本人だけがアクセスできます。
+Google Driveのアプリ専用領域（appDataFolder）へ実績を同期するVanilla JavaScript製PWAです。ログインしなくても端末内（LocalStorage）でそのまま使え、同期したいときだけGoogleアカウントの認可を行います。
 
 ## ローカル開発
 
@@ -10,55 +10,80 @@ Node.js 20.19以上（または22.12以上）を用意し、次を実行しま�
 npm install
 copy .env.example .env
 npm run dev
+npm test
 ```
 
-`.env` の仮値を自分のSupabaseプロジェクトの値に置き換えます。フロントエンドにはPublishable Keyだけを設定してください。Secret Keyや`service_role`キーは使用しません。
+`.env` の仮値を、Google Cloudで作成したOAuthクライアントIDに置き換えます。クライアントシークレットは使いません（ブラウザ完結のトークンモデル）。
 
 ```env
-VITE_SUPABASE_URL=https://YOUR_PROJECT_ID.supabase.co
-VITE_SUPABASE_PUBLISHABLE_KEY=YOUR_SUPABASE_PUBLISHABLE_KEY
+VITE_GOOGLE_CLIENT_ID=000000000000-example.apps.googleusercontent.com
 ```
 
-古いプロジェクトでPublishable Keyがない場合のみ、`VITE_SUPABASE_ANON_KEY`を使用できます。
+未設定の場合もアプリは端末内保存のみで動作します。
 
-## Supabaseの準備
+## Google Cloudの準備
 
-1. Supabaseでプロジェクトを作成します。
-2. SQL Editorを開き、`supabase/schema.sql`を貼り付けて実行します。
-3. Authentication → Providers → Emailを有効にします。
-4. 初回アカウント作成時は「Allow new users to sign up」を有効にします。
-5. 必要に応じて「Confirm email」を無効にします。
-6. アプリの新規登録画面から、自分のアカウントを一度作成します。
-7. アカウント作成後は「Allow new users to sign up」を無効にし、既存ユーザーのみログイン可能にします。
-8. 「Confirm email」を有効にする場合は、届いた確認メールのリンクを開いて確認を完了するまでログインできません。
+poke-logとOAuthクライアントを共用する場合は、新規作成は不要です。既存クライアントの「承認済みJavaScript生成元」に、このアプリのオリジンを追加してください。
 
-SQLは`user_achievement_data`テーブル、外部キー、RLS、本人の行だけを対象にするSELECT/INSERT/UPDATE/DELETEポリシー、`updated_at`更新トリガー、authenticatedロールの権限を作成します。匿名ロールへのテーブル権限はありません。
+1. Google Cloud Consoleで、poke-logで使っているプロジェクトを開きます。
+2. 「APIとサービス」→「認証情報」→ 該当するOAuth 2.0クライアントID（ウェブアプリケーション）を開きます。
+3. 「承認済みJavaScript生成元」に `https://advancement-app.vercel.app` を追加して保存します。
+4. そのクライアントIDを、Vercelの環境変数 `VITE_GOOGLE_CLIENT_ID` に設定します（poke-logの `NEXT_PUBLIC_GOOGLE_CLIENT_ID` と同じ値）。
+
+新規に作る場合は、Drive APIの有効化、OAuth同意画面の設定、ウェブアプリ用OAuthクライアントの作成も必要です。要求するスコープは `https://www.googleapis.com/auth/drive.appdata` のみで、マイドライブの通常ファイルにはアクセスしません。
+
+注意: appDataFolderはOAuthクライアント単位で分離されます。poke-logと共用すると両アプリが同じ領域を見ますが、ファイル名が異なる（poke-logは `battle-log.json`、本アプリは `achievements.json`）ため共存できます。
 
 ## Vercelへのデプロイ
 
-1. Private GitHubリポジトリをVercelへImportします。
+1. GitHubリポジトリをVercelへImportします。
 2. Framework PresetはVite、Build Commandは`npm run build`、Output Directoryは`dist`です。
-3. Project Settings → Environment Variablesへ`VITE_SUPABASE_URL`と`VITE_SUPABASE_PUBLISHABLE_KEY`を設定します。
+3. Project Settings → Environment Variablesへ`VITE_GOOGLE_CLIENT_ID`を設定します。
+4. 旧版の `VITE_SUPABASE_URL` / `VITE_SUPABASE_PUBLISHABLE_KEY` は不要になったので削除して構いません。
 
-SPAルーターを使用していないため、`vercel.json`は不要です。秘密値を変更した場合は再デプロイしてください。
+環境変数を変更した場合は再デプロイしてください。
 
-## データ移行と同期
+## 同期の仕組み
 
-従来のLocalStorageキー`local-achievements-v1`を引き続き使います。初回ログイン時にクラウド行がなく端末データがある場合だけ、端末データを移行するか、空で開始するかを選択できます。移行後もLocalStorageはバックアップ兼オフラインキャッシュとして残ります。クラウドに行がある場合はクラウド側を正として読み込みます。
+- 正本は端末のLocalStorage（`local-achievements-v1`）です。削除記録（トゥームストーン）は `local-achievements-tombstones-v1` に保存します。
+- Drive上のファイルは appDataFolder の `achievements.json` で、形式は次の通りです。
 
-作成、編集、解除、削除、JSONインポート後は端末へ即時保存し、短いデバウンス後にSupabaseへupsertします。保存失敗時は画面内容を残し、「再試行」を表示します。「クラウドから再読込」で手動取得でき、未同期変更がある場合は確認が出ます。同時編集はLast Write Winsです。リアルタイム同期は行いません。
+```json
+{
+  "version": 1,
+  "updatedAt": "2026-01-01T00:00:00.000Z",
+  "records": [ { "id": "...", "name": "...", "updatedAt": "..." } ],
+  "tombstones": [ { "id": "...", "deletedAt": "..." } ]
+}
+```
 
-オフライン中の変更はLocalStorageへ一時保存され、成功したようには表示されません。オンライン復帰後に「再試行」で同期してください。ログインと新規登録にはインターネット接続が必要です。パスワードはLocalStorage、環境変数、ソースコードへ保存しません。
+- 同期タイミングは、起動時、5分間隔、タブ復帰時、変更後10秒、手動ボタン（「Google Driveと同期」）です。自動同期は非対話認可を試み、認可が必要な場合はその旨を表示します。手動ボタンでは対話認可を行います。
+- 競合解決はレコード単位マージです。実績は `id` ごとに `updatedAt` が新しい方を採用します。削除はトゥームストーンで伝播し、`deletedAt` 以前の古いレコードが他端末から復活することはありません。削除より新しいレコード（再インポート等）は残ります。
+- アクセストークンはメモリ保持のみで、LocalStorageには保存しません。期限切れ後は再認可します。
+- オフライン中の変更は端末に保存され、オンライン復帰時や次回同期でマージされます。
+
+## Supabase版からの移行
+
+**デプロイを差し替える前に、必ず既存データのエクスポートを取ってください。** Supabaseにだけあるデータ（別端末で編集してこの端末に未取得の分）は、新版からは取得できません。
+
+1. 旧版（Supabase版）が動いているうちに、旧版へログインします。
+2. 画面右上のエクスポートアイコンからJSONを保存します。複数端末で使っていた場合は、データが最新のはずの端末で取るか、各端末で取っておくと安全です。
+3. 新版をデプロイし、上記「Google Cloudの準備」とVercel環境変数の設定を済ませます。
+4. 新版を開き、インポートアイコンから手順2のJSONを取り込みます（既存のインポート機能がそのまま使えます。旧形式のJSONも読み込めます）。
+5. 「Google Driveと同期」を押して認可し、Driveへ上がったことを確認します。他の端末でも新版を開いて同期すれば、同じデータが見えます。
+6. 移行が確認できたら、Supabaseプロジェクトは削除またはpauseして構いません（プロジェクト枠が空きます）。
+
+同じ端末で旧版を使っていた場合、LocalStorageのデータは新版でもそのまま読み込まれます。ただしSupabase側にしかない分は上記エクスポートが必要です。
 
 ## JSONバックアップと復旧
 
-画面右上のエクスポートアイコンから、現在の全実績をJSONで保存できます。インポートではJSON構造、文字数、画像Data URL、全体サイズを検証し、確認後に置換してクラウドへ保存します。不正または保存不能な場合は既存データを維持します。
+画面右上のエクスポートアイコンから、全実績と削除記録をJSONで保存できます。インポートではJSON構造、文字数、画像Data URL、全体サイズを検証し、確認後に置換します。置換で消える実績には削除記録が付き、他端末へも伝播します。ただし、インポート時点でこの端末が知らないDrive側だけの実績は、次回同期のマージで戻ってくることがあります。
 
-同期障害時は、まずエクスポートでバックアップし、通信とSupabaseの稼働状況、環境変数、RLS SQLが適用済みかを確認します。その後「再試行」または「クラウドから再読込」を使います。クラウド側を誤って上書きした場合は、保存済みJSONを再インポートしてください。
+同期障害時は、まずエクスポートでバックアップし、通信状態、Google Cloudの承認済みJavaScript生成元に本番オリジンが登録されているか、Vercelの `VITE_GOOGLE_CLIENT_ID` が正しいかを確認してください。
 
 ## PWA
 
-対応ブラウザで本番URLを開き、ブラウザメニューの「ホーム画面に追加」または「アプリをインストール」を選びます。基本画面はService Workerでキャッシュされます。認証やクラウド同期はオフラインでは利用できません。
+対応ブラウザで本番URLを開き、ブラウザメニューの「ホーム画面に追加」または「アプリをインストール」を選びます。基本画面はService Workerでキャッシュされ、オフラインでも端末内データで利用できます。Google認証とDrive同期にはインターネット接続が必要です。
 
 ## ビルド
 
@@ -67,4 +92,4 @@ npm run build
 npm run preview
 ```
 
-実際のSupabase URL、キー、ユーザーデータをGitへコミットしないでください。
+実際のクライアントIDやユーザーデータをGitへコミットしないでください（`.env` はgitignore済みです）。

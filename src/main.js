@@ -1,13 +1,12 @@
-import { createClient } from "@supabase/supabase-js";
+import { GoogleAuthorizationRequiredError, isDriveConfigured, readAchievementsFile, writeAchievementsFile } from "./googleDrive.js";
+import { createDriveFile, isSameData, mergeData, normalizeTombstones, parseDriveFile } from "./sync.js";
 
 const STORAGE_KEY = "local-achievements-v1";
-const PENDING_KEY = "local-achievements-pending-v1";
+const TOMBSTONE_KEY = "local-achievements-tombstones-v1";
 const MAX_ICON_SIZE = 256;
 const MAX_DATA_BYTES = 5 * 1024 * 1024;
-const url = import.meta.env.VITE_SUPABASE_URL;
-const key = import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY || import.meta.env.VITE_SUPABASE_ANON_KEY;
-const configured = url && key && !url.includes("YOUR_PROJECT_ID") && !key.includes("YOUR_SUPABASE");
-const supabase = configured ? createClient(url, key) : null;
+const PERIODIC_SYNC_INTERVAL_MS = 5 * 60_000;
+const CHANGE_SYNC_DELAY_MS = 10_000;
 const $ = id => document.getElementById(id);
 
 const tabs = document.querySelectorAll(".tab");
@@ -22,7 +21,7 @@ const editNameInput = $("edit-name"), editDescriptionInput = $("edit-description
 const editIsUnlockedInput = $("edit-is-unlocked"), editUnlockedAtInput = $("edit-unlockedAt"), editUnlockedDateField = $("edit-unlocked-date-field");
 const editIconInput = $("edit-icon"), editPreviewImage = $("edit-preview-image"), editPreviewPlaceholder = $("edit-preview-placeholder"), editError = $("edit-error");
 
-let user = null, achievements = [], iconDataUrl = "", editIconDataUrl = "", dirty = false, saving = false, saveTimer = null;
+let achievements = [], tombstones = [], iconDataUrl = "", editIconDataUrl = "", syncing = false, syncQueued = false, changeSyncTimer = null;
 
 function normalizeAchievement(item) {
   if (!item || typeof item !== "object" || Array.isArray(item)) throw new Error("実績の形式が正しくありません。");
@@ -39,7 +38,7 @@ function normalizeAchievement(item) {
     id: String(item.id || (crypto.randomUUID?.() || `${Date.now()}-${Math.random()}`)), name,
     description, category, unlocked,
     unlockedAt: unlocked ? (validDate(item.unlockedAt) || validDate(item.createdAt) || new Date().toISOString()) : null,
-    iconDataUrl: icon, createdAt: validDate(item.createdAt) || new Date().toISOString(), updatedAt: validDate(item.updatedAt)
+    iconDataUrl: icon, createdAt: validDate(item.createdAt) || new Date().toISOString(), updatedAt: validDate(item.updatedAt) || validDate(item.createdAt) || new Date().toISOString()
   };
 }
 
@@ -56,62 +55,66 @@ function readLocal() {
   catch (error) { console.error(error); return []; }
 }
 
+function readTombstones() {
+  try { return normalizeTombstones(JSON.parse(localStorage.getItem(TOMBSTONE_KEY) || "[]")); }
+  catch (error) { console.error(error); return []; }
+}
+
 function cacheLocal() {
   const json = JSON.stringify(achievements);
   if (new Blob([json]).size > MAX_DATA_BYTES) throw new Error("データサイズが5MBを超えています。画像を減らしてください。");
   localStorage.setItem(STORAGE_KEY, json);
-  localStorage.setItem(PENDING_KEY, JSON.stringify({ userId: user?.id || null, savedAt: new Date().toISOString(), data: achievements }));
+  localStorage.setItem(TOMBSTONE_KEY, JSON.stringify(tombstones));
 }
 
 function setSync(message, state = "idle") {
   $("sync-status").textContent = message; $("sync-status").dataset.state = state;
-  $("retry-sync").hidden = state !== "error";
 }
 
-async function saveCloud({ immediate = false } = {}) {
-  dirty = true;
-  try { cacheLocal(); } catch (error) { setSync(error.message, "error"); throw error; }
-  if (!navigator.onLine) { setSync("オフライン：端末に一時保存済み", "error"); return false; }
-  if (!immediate) {
-    clearTimeout(saveTimer);
-    saveTimer = setTimeout(() => saveCloud({ immediate: true }), 450);
-    setSync("変更を端末に保存済み・同期待ち", "saving");
+// 変更後10秒で自動同期（poke-log式）。未認証・オフライン時は端末保存のみで、
+// 次回の起動時・定期・タブ復帰・手動同期でマージされる。
+function scheduleSync() {
+  if (!isDriveConfigured()) { setSync("端末に保存済み（Google Drive同期は未設定）"); return; }
+  if (!navigator.onLine) { setSync("オフライン：端末に保存済み", "error"); return; }
+  clearTimeout(changeSyncTimer);
+  changeSyncTimer = setTimeout(() => runSync({ interactive: false }), CHANGE_SYNC_DELAY_MS);
+  setSync("変更を端末に保存済み・同期待ち", "saving");
+}
+
+async function runSync({ interactive = false } = {}) {
+  if (!isDriveConfigured()) {
+    setSync("Google Drive同期が未設定です（端末内保存のみ）", interactive ? "error" : "idle");
+    return false;
+  }
+  if (!navigator.onLine) { setSync("オフライン：変更は端末に保存されます", "error"); return false; }
+  if (syncing) { syncQueued = true; return false; }
+  syncing = true;
+  const syncButton = $("sync-drive");
+  syncButton.disabled = true;
+  setSync("Google Driveと同期中…", "saving");
+  try {
+    // 順序: ダウンロード -> 解析 -> マージ -> 端末保存 -> Driveへ書き戻し。
+    const remote = await readAchievementsFile({ interactive });
+    const remoteData = remote.data === null ? { records: [], tombstones: [] } : parseDriveFile(remote.data);
+    const remoteRecords = parseData(remoteData.records);
+    const merged = mergeData(achievements, tombstones, remoteRecords, remoteData.tombstones);
+    achievements = merged.records;
+    tombstones = merged.tombstones;
+    cacheLocal();
+    renderAll();
+    if (!remote.file || !isSameData(achievements, tombstones, remoteRecords, remoteData.tombstones)) {
+      await writeAchievementsFile(createDriveFile(achievements, tombstones), remote.file?.id, { interactive });
+    }
+    setSync(`最終同期：${new Intl.DateTimeFormat("ja-JP", { hour: "2-digit", minute: "2-digit", second: "2-digit" }).format(new Date())}`);
     return true;
-  }
-  if (!user || saving) return false;
-  saving = true; setSync("クラウドへ保存中…", "saving");
-  const snapshot = JSON.stringify(achievements);
-  const { error } = await supabase.from("user_achievement_data").upsert({ user_id: user.id, data: achievements }, { onConflict: "user_id" });
-  saving = false;
-  if (error) { setSync(`同期失敗：${error.message}`, "error"); return false; }
-  if (snapshot === JSON.stringify(achievements)) { dirty = false; localStorage.removeItem(PENDING_KEY); }
-  setSync(`最終同期：${new Intl.DateTimeFormat("ja-JP", { hour: "2-digit", minute: "2-digit", second: "2-digit" }).format(new Date())}`);
-  if (dirty) saveCloud();
-  return true;
-}
-
-async function loadCloud({ manual = false } = {}) {
-  if (manual && dirty && !confirm("未同期の変更が失われる可能性があります。クラウドから再読み込みしますか？")) return;
-  setSync("クラウドから読み込み中…", "saving");
-  const { data, error } = await supabase.from("user_achievement_data").select("data, updated_at").eq("user_id", user.id).maybeSingle();
-  if (error) {
-    const local = readLocal();
-    if (local.length || !navigator.onLine) {
-      achievements = local; dirty = Boolean(localStorage.getItem(PENDING_KEY)); renderAll();
-      setSync(`クラウド読込失敗・端末データを表示：${error.message}`, "error");
-    } else setSync(`読込失敗：${error.message}`, "error");
-    return;
-  }
-  if (data) {
-    try { achievements = parseData(data.data); cacheLocal(); localStorage.removeItem(PENDING_KEY); dirty = false; renderAll(); setSync(`クラウド読込：${formatDateTime(data.updated_at)}`); }
-    catch (error) { setSync(`クラウドデータ不正：${error.message}`, "error"); }
-    return;
-  }
-  const local = readLocal();
-  if (local.length && !manual) {
-    achievements = local; renderAll(); $("app").hidden = true; $("migration-dialog").hidden = false; setSync("移行方法を選択してください");
-  } else {
-    achievements = []; renderAll(); await saveCloud({ immediate: true });
+  } catch (error) {
+    if (error instanceof GoogleAuthorizationRequiredError) setSync(error.message);
+    else setSync(`同期失敗：${error.message}`, "error");
+    return false;
+  } finally {
+    syncing = false;
+    syncButton.disabled = false;
+    if (syncQueued) { syncQueued = false; runSync({ interactive: false }); }
   }
 }
 
@@ -200,7 +203,7 @@ function resizeImage(file) {
   });
 }
 
-function mutationDone(message, preferredId) { renderAchievements(); renderEditPicker(preferredId); saveCloud(); showToast(message); }
+function mutationDone(message, preferredId) { renderAchievements(); renderEditPicker(preferredId); scheduleSync(); showToast(message); }
 
 tabs.forEach(tab => tab.addEventListener("click", () => switchScreen(tab.dataset.screen)));
 searchInput.addEventListener("input", renderAchievements); sortSelect.addEventListener("change", renderAchievements);
@@ -213,7 +216,7 @@ form.addEventListener("submit", event => {
   event.preventDefault(); formError.textContent = ""; const name = nameInput.value.trim(); if (!name) { formError.textContent = "実績名を入力してください。"; return; }
   const unlocked = isUnlockedInput.checked; let unlockedAt = null;
   if (unlocked) { unlockedAt = unlockedAtInput.value ? new Date(unlockedAtInput.value).toISOString() : new Date().toISOString(); }
-  const item = normalizeAchievement({ id: crypto.randomUUID?.(), name, description: descriptionInput.value.trim(), category: categoryInput.value.trim(), unlocked, unlockedAt, iconDataUrl, createdAt: new Date().toISOString() });
+  const now = new Date().toISOString(); const item = normalizeAchievement({ id: crypto.randomUUID?.(), name, description: descriptionInput.value.trim(), category: categoryInput.value.trim(), unlocked, unlockedAt, iconDataUrl, createdAt: now, updatedAt: now });
   achievements.push(item); try { cacheLocal(); } catch (error) { achievements.pop(); formError.textContent = error.message; return; }
   form.reset(); isUnlockedInput.checked = true; updateCreateState(); resetCreatePreview(); mutationDone("実績を登録しました。", item.id); switchScreen("list");
 });
@@ -227,70 +230,28 @@ editForm.addEventListener("submit", event => {
   mutationDone("実績を更新しました。", old.id); switchScreen("list");
 });
 
-$("delete-from-edit").addEventListener("click", () => { const target = achievements.find(item => item.id === editSelect.value); if (!target || !confirm(`「${target.name}」を削除しますか？`)) return; achievements = achievements.filter(item => item.id !== target.id); mutationDone("実績を削除しました。"); });
+$("delete-from-edit").addEventListener("click", () => { const target = achievements.find(item => item.id === editSelect.value); if (!target || !confirm(`「${target.name}」を削除しますか？`)) return; achievements = achievements.filter(item => item.id !== target.id); tombstones = normalizeTombstones([...tombstones, { id: target.id, deletedAt: new Date().toISOString() }]); try { cacheLocal(); } catch (error) { editError.textContent = error.message; return; } mutationDone("実績を削除しました。"); });
 listElement.addEventListener("click", event => { const button = event.target.closest("[data-unlock-id]"); if (!button) return; const index = achievements.findIndex(item => item.id === button.dataset.unlockId); if (index < 0) return; achievements[index] = { ...achievements[index], unlocked: true, unlockedAt: new Date().toISOString(), updatedAt: new Date().toISOString() }; mutationDone("実績を解除しました。", achievements[index].id); });
 
-$("export-button").addEventListener("click", () => { const payload = { format: "local-achievements", version: 2, exportedAt: new Date().toISOString(), achievements }; const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" }); const href = URL.createObjectURL(blob), anchor = document.createElement("a"); anchor.href = href; anchor.download = `achievements-${new Date().toISOString().slice(0, 10)}.json`; anchor.click(); URL.revokeObjectURL(href); showToast("JSONをエクスポートしました。"); });
+$("export-button").addEventListener("click", () => { const payload = { format: "local-achievements", version: 3, exportedAt: new Date().toISOString(), achievements, tombstones }; const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" }); const href = URL.createObjectURL(blob), anchor = document.createElement("a"); anchor.href = href; anchor.download = `achievements-${new Date().toISOString().slice(0, 10)}.json`; anchor.click(); URL.revokeObjectURL(href); showToast("JSONをエクスポートしました。"); });
 $("import-button").addEventListener("click", () => $("import-file").click());
-$("import-file").addEventListener("change", async () => { const file = $("import-file").files?.[0]; $("import-file").value = ""; if (!file) return; try { const parsed = JSON.parse(await file.text()), imported = parseData(Array.isArray(parsed) ? parsed : parsed.achievements); if (!confirm(`${imported.length}件を読み込み、現在の実績を置き換えますか？`)) return; const previous = achievements; achievements = imported; try { cacheLocal(); } catch (error) { achievements = previous; throw error; } mutationDone("JSONをインポートしました。"); } catch (error) { alert(`インポートできませんでした。\n${error.message || "JSON形式を確認してください。"}`); } });
+$("import-file").addEventListener("change", async () => { const file = $("import-file").files?.[0]; $("import-file").value = ""; if (!file) return; try { const parsed = JSON.parse(await file.text()), imported = parseData(Array.isArray(parsed) ? parsed : parsed.achievements); if (!confirm(`${imported.length}件を読み込み、現在の実績を置き換えますか？`)) return; const previous = achievements, previousTombstones = tombstones, now = new Date().toISOString(); const importedIds = new Set(imported.map(item => item.id)); achievements = imported.map(item => ({ ...item, updatedAt: now })); tombstones = normalizeTombstones([...previousTombstones, ...normalizeTombstones(Array.isArray(parsed) ? [] : parsed.tombstones), ...previous.filter(item => !importedIds.has(item.id)).map(item => ({ id: item.id, deletedAt: now }))]); try { cacheLocal(); } catch (error) { achievements = previous; tombstones = previousTombstones; throw error; } mutationDone("JSONをインポートしました。"); } catch (error) { alert(`インポートできませんでした。\n${error.message || "JSON形式を確認してください。"}`); } });
 
-function authErrorMessage(error, action) {
-  const message = (error?.message || "").toLowerCase();
-  if (message.includes("invalid login credentials")) return "メールアドレスまたはパスワードが正しくありません。";
-  if (message.includes("email not confirmed")) return "メールアドレスの確認が完了していません。確認メールをご確認ください。";
-  if (message.includes("user already registered")) return "このメールアドレスはすでに登録されています。";
-  if (message.includes("signup is disabled") || message.includes("signups not allowed")) return "現在、新規登録は受け付けていません。";
-  if (message.includes("password should be at least")) return "パスワードが短すぎます。Supabaseで設定された最低文字数以上にしてください。";
-  if (message.includes("invalid") && message.includes("email")) return "メールアドレスの形式を確認してください。";
-  if (message.includes("rate limit") || error?.status === 429) return "試行回数が多すぎます。しばらく待ってからお試しください。";
-  if (!navigator.onLine || message.includes("failed to fetch")) return "ネットワークに接続できません。通信状態を確認してください。";
-  return `${action}に失敗しました。時間をおいてもう一度お試しください。`;
-}
+$("sync-drive").addEventListener("click", () => runSync({ interactive: true }));
+window.addEventListener("online", () => runSync({ interactive: false }));
+window.addEventListener("offline", () => setSync("オフライン：変更は端末に保存されます", "error"));
+document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") runSync({ interactive: false }); });
+setInterval(() => runSync({ interactive: false }), PERIODIC_SYNC_INTERVAL_MS);
 
-async function submitAuth(action) {
-  const form = $("auth-form");
-  if (!form.reportValidity()) return;
-  const buttons = [$("email-login"), $("email-signup")];
-  buttons.forEach(button => { button.disabled = true; });
-  $("auth-error").textContent = "";
-  try {
-    if (!supabase) throw new Error("not configured");
-    const credentials = { email: $("auth-email").value.trim(), password: $("auth-password").value };
-    const { data, error } = action === "login"
-      ? await supabase.auth.signInWithPassword(credentials)
-      : await supabase.auth.signUp(credentials);
-    if (error) throw error;
-    if (action === "signup" && !data.session) $("auth-error").textContent = "登録確認メールを送信しました。メール内のリンクを開いてからログインしてください。";
-  } catch (error) {
-    $("auth-error").textContent = error.message === "not configured"
-      ? ".env にSupabaseのURLとPublishable Keyを設定してください。"
-      : authErrorMessage(error, action === "login" ? "ログイン" : "新規登録");
-  } finally {
-    buttons.forEach(button => { button.disabled = false; });
-  }
-}
-
-$("auth-form").addEventListener("submit", event => { event.preventDefault(); submitAuth("login"); });
-$("email-signup").addEventListener("click", () => submitAuth("signup"));
-$("logout").addEventListener("click", async () => { if (dirty && navigator.onLine) await saveCloud({ immediate: true }); const { error } = await supabase.auth.signOut(); if (error) setSync(`ログアウト失敗：${error.message}`, "error"); });
-$("reload-cloud").addEventListener("click", () => loadCloud({ manual: true })); $("retry-sync").addEventListener("click", () => saveCloud({ immediate: true }));
-$("migrate-local").addEventListener("click", async () => { $("migrate-local").disabled = true; const ok = await saveCloud({ immediate: true }); if (ok) { $("migration-dialog").hidden = true; $("app").hidden = false; showToast("端末データをクラウドへ移行しました。"); } else $("migrate-local").disabled = false; });
-$("start-empty").addEventListener("click", async () => { achievements = []; const ok = await saveCloud({ immediate: true }); if (ok) { $("migration-dialog").hidden = true; $("app").hidden = false; renderAll(); } });
-window.addEventListener("online", () => setSync(dirty ? "オンライン復帰：再試行してください" : "オンライン")); window.addEventListener("offline", () => setSync("オフライン：変更は端末に一時保存されます", "error"));
-
-async function applySession(session) {
-  user = session?.user || null; $("auth-loading").hidden = true; $("login-screen").hidden = Boolean(user); $("app").hidden = !user; $("migration-dialog").hidden = true;
-  if (!user) { achievements = []; renderAll(); return; }
-  $("account-email").textContent = user.email || "ログイン中"; await loadCloud();
-}
-
-async function init() {
+function init() {
+  achievements = readLocal();
+  tombstones = readTombstones();
+  // 旧版の未同期マーカーは不要（端末データ自体が正本で、次回同期でマージされる）。
+  localStorage.removeItem("local-achievements-pending-v1");
   updateCreateState(); renderAll();
   if ("serviceWorker" in navigator) window.addEventListener("load", () => navigator.serviceWorker.register("/sw.js").catch(console.error));
-  if (!supabase) { $("auth-loading").hidden = true; $("login-screen").hidden = false; $("auth-error").textContent = ".env にSupabase接続情報を設定してください。"; return; }
-  const { data, error } = await supabase.auth.getSession(); if (error) { $("auth-error").textContent = `認証状態を確認できませんでした：${error.message}`; }
-  await applySession(data.session);
-  supabase.auth.onAuthStateChange((event, session) => { if (event === "SIGNED_IN" && session?.user?.id === user?.id) return; setTimeout(() => applySession(session), 0); });
+  if (isDriveConfigured()) runSync({ interactive: false });
+  else setSync("端末内保存のみ（Google Drive同期は未設定）");
 }
 
 init();

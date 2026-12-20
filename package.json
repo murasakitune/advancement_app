@@ -6,10 +6,8 @@
   "scripts": {
     "dev": "vite",
     "build": "vite build",
-    "preview": "vite preview"
-  },
-  "dependencies": {
-    "@supabase/supabase-js": "^2.52.0"
+    "preview": "vite preview",
+    "test": "node --test src/sync.test.js"
   },
   "devDependencies": {
     "vite": "^7.0.0"
